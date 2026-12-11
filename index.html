@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MENEO 단어카드</title>
+<script src="fflate.min.js"></script>
+<style>
+  :root { --main: #355f51; --soft: #eef4ef; --line: #dfe7e1; --ink: #1d2a25; --sub: #66756e; --red: #b5452f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #f7f8f4; color: var(--ink); font-family: "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--main); color: #fff; padding: 14px 18px 12px; padding-top: max(14px, env(safe-area-inset-top)); }
+  header .brand { font-size: 11px; letter-spacing: .16em; font-weight: 700; opacity: .8; }
+  header h1 { margin: 3px 0 0; font-size: 19px; font-weight: 800; line-height: 1.3; }
+  header .count { font-size: 12px; opacity: .85; margin-top: 2px; }
+  .bar { display: flex; gap: 8px; padding: 12px 14px 4px; flex-wrap: wrap; }
+  .bar button { flex: 1 1 auto; min-height: 42px; border: 1px solid var(--line); background: #fff; color: var(--main); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 700; padding: 0 10px; }
+  .bar button.on { background: var(--main); color: #fff; border-color: var(--main); }
+  main { padding: 8px 14px 40px; max-width: 640px; margin: 0 auto; }
+  .card { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 12px 14px; margin-top: 8px; }
+  .card.playing { border-color: var(--main); box-shadow: 0 0 0 2px rgba(53,95,81,.15); }
+  .num { width: 22px; flex: 0 0 22px; color: var(--sub); font-size: 12px; text-align: right; }
+  .text { flex: 1; min-width: 0; }
+  .term { font-size: 20px; font-weight: 800; letter-spacing: -.01em; word-break: break-word; }
+  .meaning { margin-top: 2px; font-size: 14px; color: #3c4a44; }
+  .hide-meaning .meaning { color: transparent; background: var(--soft); border-radius: 6px; user-select: none; }
+  .hide-meaning .card.reveal .meaning { color: #3c4a44; background: none; }
+  .dict { font-size: 12px; color: var(--sub); text-decoration: none; border-bottom: 1px dotted var(--sub); }
+  .say { flex: 0 0 46px; height: 46px; border-radius: 50%; border: 0; background: var(--soft); color: var(--main); font-size: 20px; }
+  .say:active { background: #dbe8de; }
+  .flash { display: none; text-align: center; padding: 26px 14px 40px; }
+  .flash.on { display: block; }
+  .flash .big { margin: 18px auto 0; max-width: 520px; min-height: 230px; display: grid; place-items: center; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
+  .flash .big .term { font-size: 34px; }
+  .flash .big .meaning { font-size: 18px; margin-top: 10px; }
+  .flash .nav { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
+  .flash .nav button { min-width: 96px; min-height: 46px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font: inherit; font-weight: 700; color: var(--main); }
+  .flash .pos { color: var(--sub); font-size: 13px; }
+  .empty { padding: 60px 20px; text-align: center; color: var(--sub); line-height: 1.7; }
+  footer { text-align: center; font-size: 11px; color: #9aa59f; padding: 0 0 30px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">MENEO ENGLISH · 단어카드</div>
+  <h1 id="title">단어카드</h1>
+  <div class="count" id="count"></div>
+</header>
+<div class="bar" id="bar" hidden>
+  <button id="playAll" type="button">▶ 전체 듣기</button>
+  <button id="toggleMeaning" type="button">뜻 가리기</button>
+  <button id="flashMode" type="button">카드 넘기기</button>
+</div>
+<main id="list"></main>
+<section class="flash" id="flash" aria-live="polite">
+  <div class="pos" id="fpos"></div>
+  <div class="big" id="fcard" role="button" tabindex="0" aria-label="눌러서 뜻 보기"></div>
+  <div class="nav">
+    <button id="prev" type="button">◀ 이전</button>
+    <button id="fsay" type="button">🔊 듣기</button>
+    <button id="next" type="button">다음 ▶</button>
+  </div>
+</section>
+<footer>단어장 QR로 열리는 학습 페이지 · 발음은 휴대폰의 영어 음성으로 재생돼요</footer>
+<script>
+(function () {
+  var words = [], title = '단어카드';
+  function fromB64url(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function parse() {
+    var m = /^#(?:\/w\/)?([ab])([A-Za-z0-9_-]+)$/.exec(location.hash || '');
+    if (!m || !window.fflate) return false;
+    try {
+      var text = fflate.strFromU8(fflate.inflateSync(fromB64url(m[2])));
+      var lines = text.split('\n');
+      title = lines.shift() || '단어카드';
+      words = lines.filter(Boolean).map(function (line) {
+        var parts = line.split('\t');
+        return { term: parts[0], meaning: m[1] === 'a' ? (parts[1] || '') : '' };
+      });
+      return words.length > 0;
+    } catch (e) { return false; }
+  }
+  var voice = null;
+  function pickVoice() {
+    try {
+      var vs = speechSynthesis.getVoices().filter(function (v) { return /^en(-|_)/i.test(v.lang); });
+      voice = vs.find(function (v) { return /en(-|_)US/i.test(v.lang); }) || vs[0] || null;
+    } catch (e) { voice = null; }
+  }
+  if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  function say(term, done) {
+    if (!('speechSynthesis' in window)) { alertOnce(); if (done) done(); return; }
+    var u = new SpeechSynthesisUtterance(term);
+    u.lang = 'en-US'; u.rate = 0.85; if (voice) u.voice = voice;
+    u.onend = u.onerror = function () { if (done) done(); };
+    speechSynthesis.speak(u);
+  }
+  var warned = false;
+  function alertOnce() { if (warned) return; warned = true; document.getElementById('count').textContent = '이 휴대폰은 음성 읽기를 지원하지 않아요.'; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  if (!parse()) {
+    var empty = el('div', 'empty');
+    empty.textContent = '단어장 QR 코드로 열어 주세요. 링크가 잘렸거나 손상되었으면 다시 찍어 주세요.';
+    document.getElementById('list').appendChild(empty);
+    return;
+  }
+  document.title = title + ' · MENEO 단어카드';
+  document.getElementById('title').textContent = title;
+  document.getElementById('count').textContent = words.length + '개 단어 · 🔊를 누르면 발음을 들을 수 있어요';
+  document.getElementById('bar').hidden = false;
+  var hasMeaning = words.some(function (w) { return w.meaning; });
+  if (!hasMeaning) document.getElementById('toggleMeaning').hidden = true;
+
+  var list = document.getElementById('list'), cards = [];
+  words.forEach(function (w, i) {
+    var card = el('div', 'card');
+    card.appendChild(el('div', 'num', String(i + 1)));
+    var text = el('div', 'text');
+    text.appendChild(el('div', 'term', w.term));
+    if (w.meaning) text.appendChild(el('div', 'meaning', w.meaning));
+    else {
+      var a = el('a', 'dict', '뜻 찾아보기');
+      a.href = 'https://en.dict.naver.com/#/search?query=' + encodeURIComponent(w.term);
+      a.target = '_blank'; a.rel = 'noopener noreferrer';
+      text.appendChild(a);
+    }
+    card.appendChild(text);
+    var b = el('button', 'say', '🔊'); b.type = 'button'; b.setAttribute('aria-label', w.term + ' 발음 듣기');
+    b.addEventListener('click', function (e) { e.stopPropagation(); speechSynthesis && speechSynthesis.cancel(); say(w.term); });
+    card.appendChild(b);
+    card.addEventListener('click', function () { card.classList.toggle('reveal'); });
+    list.appendChild(card); cards.push(card);
+  });
+
+  var playing = false;
+  document.getElementById('playAll').addEventListener('click', function () {
+    var btn = this;
+    if (playing) { playing = false; speechSynthesis.cancel(); btn.textContent = '▶ 전체 듣기'; cards.forEach(function (c) { c.classList.remove('playing'); }); return; }
+    playing = true; btn.textContent = '■ 멈추기';
+    var i = 0;
+    (function next() {
+      cards.forEach(function (c) { c.classList.remove('playing'); });
+      if (!playing || i >= words.length) { playing = false; btn.textContent = '▶ 전체 듣기'; return; }
+      cards[i].classList.add('playing'); cards[i].scrollIntoView({ block: 'center', behavior: 'smooth' });
+      var w = words[i++];
+      say(w.term, function () { setTimeout(next, 700); });
+    })();
+  });
+  document.getElementById('toggleMeaning').addEventListener('click', function () {
+    var on = document.body.classList.toggle('hide-meaning');
+    this.classList.toggle('on', on);
+    this.textContent = on ? '뜻 보이기' : '뜻 가리기';
+    cards.forEach(function (c) { c.classList.remove('reveal'); });
+  });
+
+  var flash = document.getElementById('flash'), idx = 0, shown = false;
+  function renderFlash() {
+    var w = words[idx], box = document.getElementById('fcard');
+    box.textContent = '';
+    var wrap = el('div');
+    wrap.appendChild(el('div', 'term', w.term));
+    if (shown && w.meaning) wrap.appendChild(el('div', 'meaning', w.meaning));
+    else if (w.meaning) wrap.appendChild(el('div', 'meaning', '눌러서 뜻 보기')).style.color = '#9aa59f';
+    box.appendChild(wrap);
+    document.getElementById('fpos').textContent = (idx + 1) + ' / ' + words.length;
+  }
+  document.getElementById('flashMode').addEventListener('click', function () {
+    var on = !flash.classList.contains('on');
+    flash.classList.toggle('on', on); list.hidden = on; this.classList.toggle('on', on);
+    this.textContent = on ? '목록 보기' : '카드 넘기기';
+    if (on) { idx = 0; shown = false; renderFlash(); say(words[0].term); }
+  });
+  document.getElementById('fcard').addEventListener('click', function () { shown = !shown; renderFlash(); });
+  document.getElementById('prev').addEventListener('click', function () { idx = (idx - 1 + words.length) % words.length; shown = false; renderFlash(); say(words[idx].term); });
+  document.getElementById('next').addEventListener('click', function () { idx = (idx + 1) % words.length; shown = false; renderFlash(); say(words[idx].term); });
+  document.getElementById('fsay').addEventListener('click', function () { say(words[idx].term); });
+})();
+</script>
+</body>
+</html>
