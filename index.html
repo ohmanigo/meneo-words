@@ -72,9 +72,33 @@
     for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   }
+  function readVar(b, pos) {
+    var v = 0, shift = 0, x;
+    do { x = b[pos.i++]; v += (x & 127) * Math.pow(2, shift); shift += 7; } while (x & 128);
+    return v;
+  }
+  function readStr(b, pos) {
+    var n = readVar(b, pos), s = new TextDecoder().decode(b.subarray(pos.i, pos.i + n));
+    pos.i += n; return s;
+  }
+  // c: 단어를 사전(dict-v1.txt) 번호로 담은 짧은 QR
+  function parseC(data) {
+    return fetch('dict-v1.txt').then(function (r) { return r.text(); }).then(function (t) {
+      var dict = t.split('\n'), b = fromB64url(data), pos = { i: 0 };
+      title = readStr(b, pos) || '단어카드';
+      words = [];
+      while (pos.i < b.length) {
+        var v = readVar(b, pos);
+        words.push({ term: v === 0 ? readStr(b, pos) : (dict[v - 1] || '?'), meaning: '' });
+      }
+      return words.length > 0;
+    });
+  }
   function parse() {
-    var m = /^#(?:\/w\/)?([ab])([A-Za-z0-9_-]+)$/.exec(location.hash || '');
-    if (!m || !window.fflate) return false;
+    var m = /^#(?:\/w\/)?([abc])([A-Za-z0-9_-]+)$/.exec(location.hash || '');
+    if (!m) return Promise.resolve(false);
+    if (m[1] === 'c') return parseC(m[2]).catch(function () { return false; });
+    if (!window.fflate) return Promise.resolve(false);
     try {
       var text = fflate.strFromU8(fflate.inflateSync(fromB64url(m[2])));
       var lines = text.split('\n');
@@ -83,8 +107,8 @@
         var parts = line.split('\t');
         return { term: parts[0], meaning: m[1] === 'a' ? (parts[1] || '') : '' };
       });
-      return words.length > 0;
-    } catch (e) { return false; }
+      return Promise.resolve(words.length > 0);
+    } catch (e) { return Promise.resolve(false); }
   }
   var voice = null;
   function pickVoice() {
@@ -105,12 +129,13 @@
   function alertOnce() { if (warned) return; warned = true; document.getElementById('count').textContent = '이 휴대폰은 음성 읽기를 지원하지 않아요.'; }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
-  if (!parse()) {
+  parse().then(function (ok) { if (ok) render(); else showEmpty(); });
+  function showEmpty() {
     var empty = el('div', 'empty');
     empty.textContent = '단어장 QR 코드로 열어 주세요. 링크가 잘렸거나 손상되었으면 다시 찍어 주세요.';
     document.getElementById('list').appendChild(empty);
-    return;
   }
+  function render() {
   document.title = title + ' · MENEO 단어카드';
   document.getElementById('title').textContent = title;
   document.getElementById('count').textContent = words.length + '개 단어 · 🔊를 누르면 발음을 들을 수 있어요';
@@ -181,6 +206,7 @@
   document.getElementById('prev').addEventListener('click', function () { idx = (idx - 1 + words.length) % words.length; shown = false; renderFlash(); say(words[idx].term); });
   document.getElementById('next').addEventListener('click', function () { idx = (idx + 1) % words.length; shown = false; renderFlash(); say(words[idx].term); });
   document.getElementById('fsay').addEventListener('click', function () { say(words[idx].term); });
+  }
 })();
 </script>
 </body>
