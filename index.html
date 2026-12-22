@@ -94,10 +94,27 @@
       return words.length > 0;
     });
   }
+  // d: 단어 = 사전 번호, 뜻 = 기본 뜻(meanings-v1.txt) 또는 뒤에 붙은 글자 뜻
+  function parseD(data) {
+    var get = function (n) { return fetch(n).then(function (r) { return r.text(); }); };
+    return Promise.all([get('dict-v1.txt'), get('meanings-v1.txt')]).then(function (t) {
+      var dict = t[0].split('\n'), mean = t[1].split('\n'), b = fromB64url(data), pos = { i: 0 };
+      title = readStr(b, pos) || '단어카드';
+      words = [];
+      while (pos.i < b.length) {
+        var v = readVar(b, pos);
+        if (v === 0) { var term = readStr(b, pos); words.push({ term: term, meaning: readStr(b, pos) }); continue; }
+        var idx = Math.floor((v - 1) / 2), own = (v - 1) % 2 === 1;
+        words.push({ term: dict[idx] || '?', meaning: own ? readStr(b, pos) : (mean[idx] || '') });
+      }
+      return words.length > 0;
+    });
+  }
   function parse() {
-    var m = /^#(?:\/w\/)?([abc])([A-Za-z0-9_-]+)$/.exec(location.hash || '');
+    var m = /^#(?:\/w\/)?([abcd])([A-Za-z0-9_-]+)$/.exec(location.hash || '');
     if (!m) return Promise.resolve(false);
     if (m[1] === 'c') return parseC(m[2]).catch(function () { return false; });
+    if (m[1] === 'd') return parseD(m[2]).catch(function () { return false; });
     if (!window.fflate) return Promise.resolve(false);
     try {
       var text = fflate.strFromU8(fflate.inflateSync(fromB64url(m[2])));
