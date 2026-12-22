@@ -110,7 +110,33 @@
       return words.length > 0;
     });
   }
+  // E: 대문자 32진수(QR 영숫자 모드), 내용은 d와 같고 제목만 없다
+  function fromB32(s) {
+    var A = '0123456789ABCDEFGHIJKLMNOPQRSTUV', bits = 0, acc = 0, out = [];
+    for (var i = 0; i < s.length; i++) {
+      var v = A.indexOf(s.charAt(i).toUpperCase()); if (v < 0) throw new Error('b32');
+      acc = (acc << 5) | v; bits += 5;
+      if (bits >= 8) { bits -= 8; out.push((acc >> bits) & 255); acc &= (1 << bits) - 1; }
+    }
+    return new Uint8Array(out);
+  }
+  function parseE(data) {
+    var get = function (n) { return fetch(n).then(function (r) { return r.text(); }); };
+    return Promise.all([get('dict-v1.txt'), get('meanings-v1.txt')]).then(function (t) {
+      var dict = t[0].split('\n'), mean = t[1].split('\n'), b = fromB32(data), pos = { i: 0 };
+      title = '단어카드'; words = [];
+      while (pos.i < b.length) {
+        var v = readVar(b, pos);
+        if (v === 0) { var term = readStr(b, pos); words.push({ term: term, meaning: readStr(b, pos) }); continue; }
+        var idx = Math.floor((v - 1) / 2), own = (v - 1) % 2 === 1;
+        words.push({ term: dict[idx] || '?', meaning: own ? readStr(b, pos) : (mean[idx] || '') });
+      }
+      return words.length > 0;
+    });
+  }
   function parse() {
+    var e = /^#(?:E|e)([0-9A-Va-v]+)$/.exec(location.hash || '');
+    if (e) return parseE(e[1]).catch(function () { return false; });
     var m = /^#(?:\/w\/)?([abcd])([A-Za-z0-9_-]+)$/.exec(location.hash || '');
     if (!m) return Promise.resolve(false);
     if (m[1] === 'c') return parseC(m[2]).catch(function () { return false; });
